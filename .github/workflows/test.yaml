@@ -1,0 +1,25 @@
+name: Test
+on:
+  push:
+    branches:
+      - master
+  pull_request:
+jobs:
+  test:
+    name: Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Setup Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 25
+          cache: maven
+      - name: Test
+        run: ./mvnw test -Pcoverage
+      - name: Get test coverage
+        run: |
+          python3 scripts/jacoco_summary.py -f target/site/jacoco/jacoco.csv |
+          tee -a "$GITHUB_STEP_SUMMARY"
