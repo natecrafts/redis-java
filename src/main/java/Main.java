@@ -2,6 +2,8 @@ import picocli.CommandLine;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.Option;
 
+import redis.RedisConnectionHandler;
+
 import tcp.TcpServer;
 
 import java.io.IOException;
@@ -19,7 +21,8 @@ public class Main implements Runnable {
     private int port;
 
     TcpServer openServer() throws IOException {
-        TcpServer server = new TcpServer(null, port);
+        RedisConnectionHandler redisConnectionHandler = new RedisConnectionHandler();
+        TcpServer server = new TcpServer(redisConnectionHandler, port);
         server.bind();
         return server;
     }
