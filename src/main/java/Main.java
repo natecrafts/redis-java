@@ -1,30 +1,42 @@
-public class Main {
-    public static void main(String[] args) {
-        // You can use print statements as follows for debugging, they'll be visible when running
-        // tests.
-        System.out.println("Logs from your program will appear here!");
+import picocli.CommandLine;
+import picocli.CommandLine.Command;
+import picocli.CommandLine.Option;
 
-        // Uncomment the code below to pass the first stage
-        // ServerSocket serverSocket = null;
-        // Socket clientSocket = null;
-        // int port = 6379;
-        // try {
-        //     serverSocket = new ServerSocket(port);
-        //     // Since the tester restarts your program quite often, setting SO_REUSEADDR
-        //     // ensures that we don't run into 'Address already in use' errors
-        //     serverSocket.setReuseAddress(true);
-        //     // Wait for connection from client.
-        //     clientSocket = serverSocket.accept();
-        // } catch (IOException e) {
-        //     System.out.println("IOException: " + e.getMessage());
-        // } finally {
-        //     try {
-        //         if (clientSocket != null) {
-        //             clientSocket.close();
-        //         }
-        //     } catch (IOException e) {
-        //         System.out.println("IOException: " + e.getMessage());
-        //     }
-        // }
+import tcp.TcpServer;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+
+@Command(name = "redis", mixinStandardHelpOptions = true)
+public class Main implements Runnable {
+    static final int DEFAULT_PORT = 6379;
+
+    @Option(
+            names = "--port",
+            description =
+                    "TCP port to listen on (default: ${DEFAULT-VALUE}, 0 for an OS-assigned port)",
+            defaultValue = "" + DEFAULT_PORT)
+    private int port;
+
+    TcpServer openServer() throws IOException {
+        TcpServer server = new TcpServer(null, port);
+        server.bind();
+        return server;
+    }
+
+    @Override
+    public void run() {
+        try (TcpServer server = openServer()) {
+            server.run();
+        } catch (IOException e) {
+            throw new UncheckedIOException("I/O error while running TCP server.", e);
+        }
+    }
+
+    public static void main(String[] args) {
+        int exitCode = new CommandLine(new Main()).execute(args);
+        if (exitCode != 0) {
+            System.exit(exitCode);
+        }
     }
 }
