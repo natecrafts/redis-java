@@ -12,10 +12,29 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class RedisConnectionHandler implements TcpConnectionHandler {
     private static final Logger log = LoggerFactory.getLogger(RedisConnectionHandler.class);
+
+    private ExecutorService commandExecutor;
+    private Map<String, String> store;
+
+    public RedisConnectionHandler() {
+        // Use a single thread executor to handle each Redis command.
+        // Each single thread executor is backed by a blocking queue under the hood.
+        // This executor ensures thread safety and atomicity by ensuring only one
+        // command is handled at a time. This mirrors how Redis works.
+        commandExecutor = Executors.newSingleThreadExecutor();
+        // With the command executor being single-threaded, the store can just be
+        // a plain HashMap.
+        store = new HashMap<>();
+    }
 
     @Override
     public void handle(InputStream in, OutputStream out) throws IOException {
@@ -29,15 +48,41 @@ public class RedisConnectionHandler implements TcpConnectionHandler {
             if (cmd == null) {
                 throw new IOException("Command cannot be null.");
             }
-            if (cmd.equals("PING")) {
-                out.write("+PONG\r\n".getBytes(StandardCharsets.UTF_8));
+            String rawResponse;
+            try {
+                rawResponse = commandExecutor.submit(() -> handleCommand(args)).get();
+            } catch (InterruptedException | ExecutionException e) {
+                throw new RuntimeException(e);
             }
-            if (cmd.equals("ECHO")) {
-                String msg = args.get(1);
-                out.write(getBulkString(msg));
-            }
+            out.write(rawResponse.getBytes(StandardCharsets.UTF_8));
             out.flush();
         }
+    }
+
+    String handleCommand(List<String> args) {
+        String cmd = args.getFirst();
+        if (cmd.equals("PING")) {
+            return "+PONG\r\n";
+        }
+        if (cmd.equals("ECHO")) {
+            String msg = args.get(1);
+            return getBulkString(msg);
+        }
+        if (cmd.equals("GET")) {
+            String key = args.get(1);
+            if (!store.containsKey(key)) {
+                // null bulk string
+                return "$-1\r\n";
+            }
+            return getBulkString(store.get(key));
+        }
+        if (cmd.equals("SET")) {
+            String key = args.get(1);
+            String value = args.get(2);
+            store.put(key, value);
+            return "+OK\r\n";
+        }
+        throw new RuntimeException();
     }
 
     private List<String> parseRequest(BufferedInputStream in) throws IOException {
@@ -130,7 +175,7 @@ public class RedisConnectionHandler implements TcpConnectionHandler {
         return buf.toByteArray();
     }
 
-    private byte[] getBulkString(String s) {
-        return ("$" + s.length() + "\r\n" + s + "\r\n").getBytes(StandardCharsets.UTF_8);
+    private String getBulkString(String s) {
+        return "$" + s.length() + "\r\n" + s + "\r\n";
     }
 }

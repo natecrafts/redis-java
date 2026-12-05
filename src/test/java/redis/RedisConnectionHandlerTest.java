@@ -16,13 +16,27 @@ import java.util.List;
 public class RedisConnectionHandlerTest {
     private static final List<Arguments> HANDLE_REQUEST_CASES =
             List.of(
-                    Arguments.of("Single PING command", "*1\r\n$4\r\nPING\r\n", "+PONG\r\n"),
+                    Arguments.of("PING", "*1\r\n$4\r\nPING\r\n", "+PONG\r\n"),
                     Arguments.of(
-                            "Multiple PING commands",
+                            "Multiple PINGs",
                             "*1\r\n$4\r\nPING\r\n*1\r\n$4\r\nPING\r\n",
                             "+PONG\r\n+PONG\r\n"),
+                    Arguments.of("ECHO", "*2\r\n$4\r\nECHO\r\n$3\r\nhey\r\n", "$3\r\nhey\r\n"),
                     Arguments.of(
-                            "ECHO command", "*2\r\n$4\r\nECHO\r\n$3\r\nhey\r\n", "$3\r\nhey\r\n"));
+                            "GET a non-existent key",
+                            "*2\r\n$3\r\nGET\r\n$3\r\nhey\r\n",
+                            // null bulk string
+                            "$-1\r\n"),
+                    Arguments.of(
+                            "SET",
+                            "*3\r\n$3\r\nSET\r\n$3\r\nhey\r\n$5\r\nhello\r\n",
+                            // null bulk string
+                            "+OK\r\n"),
+                    Arguments.of(
+                            "SET then GET",
+                            "*3\r\n$3\r\nSET\r\n$3\r\nhey\r\n$5\r\nhello\r\n"
+                                    + "*2\r\n$3\r\nGET\r\n$3\r\nhey\r\n",
+                            "+OK\r\n$5\r\nhello\r\n"));
 
     @ParameterizedTest(name = "{0}")
     @FieldSource("HANDLE_REQUEST_CASES")
