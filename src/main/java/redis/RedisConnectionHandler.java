@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -20,20 +21,29 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public class RedisConnectionHandler implements TcpConnectionHandler {
+    private static final String NULL_BULK_STRING = "$-1\r\n";
+
     private static final Logger log = LoggerFactory.getLogger(RedisConnectionHandler.class);
 
-    private ExecutorService commandExecutor;
-    private Map<String, String> store;
+    private final ExecutorService commandExecutor;
+    private Map<String, StoreRecord> store;
+    private Clock clock;
 
-    public RedisConnectionHandler() {
+    public RedisConnectionHandler(Clock clock) {
         // Use a single thread executor to handle each Redis command.
         // Each single thread executor is backed by a blocking queue under the hood.
         // This executor ensures thread safety and atomicity by ensuring only one
         // command is handled at a time. This mirrors how Redis works.
-        commandExecutor = Executors.newSingleThreadExecutor();
+        this.commandExecutor = Executors.newSingleThreadExecutor();
         // With the command executor being single-threaded, the store can just be
         // a plain HashMap.
-        store = new HashMap<>();
+        this.store = new HashMap<>();
+        this.clock = clock;
+    }
+
+    public RedisConnectionHandler() {
+        // Use a real clock by default.
+        this(Clock.systemUTC());
     }
 
     @Override
@@ -60,26 +70,43 @@ public class RedisConnectionHandler implements TcpConnectionHandler {
     }
 
     String handleCommand(List<String> args) {
-        String cmd = args.getFirst();
-        if (cmd.equals("PING")) {
+        String cmd = args.getFirst().toLowerCase();
+        if (cmd.equals("ping")) {
             return "+PONG\r\n";
         }
-        if (cmd.equals("ECHO")) {
+        if (cmd.equals("echo")) {
             String msg = args.get(1);
-            return getBulkString(msg);
+            return RespEncoder.bulkString(msg);
         }
-        if (cmd.equals("GET")) {
+        if (cmd.equals("get")) {
             String key = args.get(1);
             if (!store.containsKey(key)) {
-                // null bulk string
-                return "$-1\r\n";
+                return NULL_BULK_STRING;
             }
-            return getBulkString(store.get(key));
+            StoreRecord record = store.get(key);
+            if (record.isExpired(clock.millis())) {
+                return NULL_BULK_STRING;
+            }
+            return RespEncoder.bulkString(record.getValue());
         }
-        if (cmd.equals("SET")) {
+        if (cmd.equals("set")) {
+            // https://redis.io/docs/latest/commands/set/
             String key = args.get(1);
             String value = args.get(2);
-            store.put(key, value);
+            if (args.size() == 3) {
+                store.put(key, new StoreRecord(value, clock.millis(), StoreRecord.NO_EXPIRY));
+            } else if (args.size() == 5) {
+                String argName = args.get(3);
+                long expiryMillis = StoreRecord.NO_EXPIRY;
+                if (argName.equalsIgnoreCase("ex")) {
+                    expiryMillis = Long.parseLong(args.get(4)) * 1000L;
+                } else if (argName.equalsIgnoreCase("px")) {
+                    expiryMillis = Long.parseLong(args.get(4));
+                }
+                store.put(key, new StoreRecord(value, clock.millis(), expiryMillis));
+            } else {
+                throw new RuntimeException();
+            }
             return "+OK\r\n";
         }
         throw new RuntimeException();
@@ -173,9 +200,5 @@ public class RedisConnectionHandler implements TcpConnectionHandler {
             buf.write(b);
         }
         return buf.toByteArray();
-    }
-
-    private String getBulkString(String s) {
-        return "$" + s.length() + "\r\n" + s + "\r\n";
     }
 }
